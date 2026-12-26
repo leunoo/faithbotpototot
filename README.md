@@ -1,0 +1,70 @@
+# Faith Auth Bot
+
+Discord bot + HTTP license service for Faith. Keys are generated, bound to a machine HWID, reset, and verified here. Storage is a single JSON file in this GitHub repository (`data/keys.json`), read/written through the GitHub Contents API. Only the bot owner can manage keys.
+
+## What it does
+
+- **Owner-only key management** via `/key` slash commands (`generate`, `revoke`, `info`, `list`, `reset`). The owner is `OWNER_ID` or, if unset, the Discord application owner.
+- **Durations:** `1d`, `3d`, `7d`, `30d`, `lifetime`, `custom` (1–3650 days).
+- **HWID binding:** the first successful `/api/v1/auth` binds the client HWID; other machines get `hwid_mismatch` until reset.
+- **Reset HWID panel:** `/panel reset #channel` posts a panel + button. Users click **Reset HWID**, enter their key (or leave empty to look up the key linked to their Discord account). 15 resets per rolling 7 days per key.
+- **Download panel:** `/panel download #channel` posts a panel + button. Users click **Download**, enter key (or empty for their linked account); the key is checked against the live service before the download link is returned.
+- **HTTP API + UptimeRobot:** `GET /`, `/health`, `/healthz`, `/ping` return `200 ok` — point an UptimeRobot HTTP(s) monitor at `https://<your-service>.onrender.com/health` (keyword `ok`). `/api/v1/status` returns JSON stats.
+- **Storage:** `data/keys.json` in `leunoo/faithbotpototot` on branch `main` through the GitHub Contents API (`GITHUB_TOKEN` needs Contents read/write on that repo). Keys are stored as SHA-256 hashes, never plaintext. Without `GITHUB_TOKEN` the bot falls back to `local_data/keys.json` for local testing.
+
+## API
+
+`POST /api/v1/auth`
+
+```json
+{ "key": "FAITH-XXXXX-XXXXX-XXXXX-XXXXX", "hwid": "a1b2c3...32hex" }
+```
+
+Responses:
+
+```json
+{ "ok": true, "valid": true, "plan": "30d", "days": 30, "lifetime": false,
+  "expires_at": "2027-01-25T12:00:00+00:00", "hwid_bound": true, "resets_left": 15 }
+```
+
+Errors: `401 invalid_key`, `403 revoked`, `403 expired`, `409 hwid_mismatch`, `429 rate_limited`, `503 storage_unavailable` (all with `ok:false`, `code`, `message`).
+
+`POST /api/v1/check` — same body, read-only status check.
+
+## Setup
+
+```powershell
+cd faithbot
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env
+# edit .env: DISCORD_TOKEN, GITHUB_TOKEN, OWNER_ID, GUILD_ID, DOWNLOAD_URL
+python main.py
+```
+
+Discord application setup: enable the **Message Content** intent is not required; invite with `bot` + `applications.commands` scopes and permissions View Channels, Send Messages, Embed Links, Attach Files.
+
+`GITHUB_TOKEN`: fine-grained PAT scoped to `leunoo/faithbotpototot` with **Contents: Read and write**. Put it in `.env` / Render env vars only — never commit it.
+
+## Deploy (Render + UptimeRobot)
+
+1. Push this folder to `leunoo/faithbotpototot` (branch `main`). `render.yaml` is picked up as a Blueprint.
+2. In Render set `DISCORD_TOKEN`, `GITHUB_TOKEN`, `OWNER_ID` (optional), `GUILD_ID` (optional), `DOWNLOAD_URL`, `HWID_PEPPER`.
+3. Note the service URL, e.g. `https://faith-auth.onrender.com`.
+4. UptimeRobot: add an HTTP(s) monitor for `https://faith-auth.onrender.com/health`, keyword `ok`, interval 5 minutes (free tier). The health endpoint keeps answering even while GitHub is slow.
+5. Client: the loader posts to `https://faith-auth.onrender.com/api/v1/auth` by default. If your service has a different hostname, change `kAuthUrl` in `kerosene/Source/Core/WebAuth/BotAuth.h` or set the `FAITH_AUTH_URL` environment variable on the client machine.
+
+## Commands
+
+| Command | Who | What |
+| --- | --- | --- |
+| `/key generate duration:<plan> [days] [user] [note]` | owner | Create key (ephemeral reply, plaintext shown once) |
+| `/key revoke key:<key>` | owner | Disable a key |
+| `/key info key:<key>` | owner | Plan, expiry, account, device fingerprint, resets left |
+| `/key list [user]` | owner | List keys (optional account filter) |
+| `/key reset key:<key>` | owner | Unbind device, does not count toward weekly resets |
+| `/panel reset channel:<#channel>` | owner | Post HWID reset panel |
+| `/panel download channel:<#channel>` | owner | Post download panel |
+
+Non-owner users get "Only the bot owner can manage keys."

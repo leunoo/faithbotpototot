@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
+
+def _str(name: str, default: str = "") -> str:
+    value = os.getenv(name, "").strip()
+    return value if value else default
+
+
+def _int(name: str, default: int | None = None) -> int | None:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be a number.") from exc
+
+
+TOKEN = _str("DISCORD_TOKEN")
+OWNER_ID = _int("OWNER_ID")
+GUILD_ID = _int("GUILD_ID")
+
+GITHUB_TOKEN = _str("GITHUB_TOKEN") or _str("GH_TOKEN")
+GITHUB_REPO = _str("GITHUB_REPO", "leunoo/faithbotpototot")
+GITHUB_BRANCH = _str("GITHUB_BRANCH", "main")
+DATA_PATH = _str("DATA_PATH", "data/keys.json")
+
+DOWNLOAD_URL = _str(
+    "DOWNLOAD_URL",
+    "https://github.com/leunoo/faithbotpototot/releases/latest/download/FaithLoader.exe",
+)
+
+PORT = _int("PORT")
+HWID_PEPPER = _str("HWID_PEPPER", "faith-hwid-pepper-v1")
+RESET_LIMIT_PER_WEEK = _int("RESET_LIMIT_PER_WEEK", 15) or 15
+RESET_WINDOW_DAYS = 7
+
+LIFETIME_PLANS = {"lifetime": None}
+PLAN_DAYS = {"1d": 1, "3d": 3, "7d": 7, "30d": 30, "lifetime": None}
+DURATION_CHOICES = ("1d", "3d", "7d", "30d", "lifetime", "custom")
+MAX_CUSTOM_DAYS = 3650
+
+HWID_MIN_LENGTH = 8
+HWID_MAX_LENGTH = 128
+AUTH_MAX_PER_WINDOW = 30
+AUTH_WINDOW_SECONDS = 60
+MAX_REQUEST_BYTES = 16 * 1024

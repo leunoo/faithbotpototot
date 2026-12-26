@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: faith-auth
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: GUILD_ID
+        sync: false
+      - key: GITHUB_REPO
+        value: leunoo/faithbotpototot
+      - key: GITHUB_BRANCH
+        value: main
+      - key: DATA_PATH
+        value: data/keys.json
+      - key: DOWNLOAD_URL
+        sync: false
+      - key: HWID_PEPPER
+        sync: false
+      - key: RESET_LIMIT_PER_WEEK
+        value: "15"
+      - key: PYTHON_VERSION
+        value: "3.12.6"
