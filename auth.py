@@ -339,3 +339,34 @@ def reset_hwid(
     record["hwid_hash"] = None
     record["hwid_bound_at"] = None
     return 200, "HWID reset. The next login from any device will bind to this key.", record
+
+
+# --- redeem ---------------------------------------------------------------
+
+
+def redeem_key(
+    data: dict,
+    caller_id: int,
+    raw_key: object,
+    now: datetime | None = None,
+) -> tuple[int, str, dict | None, bool]:
+    """Link a license key to the caller's Discord account. Returns (code, message, record, changed)."""
+    now = now or now_utc()
+    key = normalize_key(raw_key)
+    if not key or not valid_key_format(key):
+        return 400, "That doesn't look like a Faith key. Format: FAITH-XXXXX-XXXXX-XXXXX-XXXXX", None, False
+    _, record = find_by_key(data, key)
+    if record is None:
+        return 404, "Key not found.", None, False
+    if record.get("status") != "active":
+        return 403, "This key has been revoked.", None, False
+    if is_expired(record, now):
+        return 403, "This key has expired.", None, False
+    owner_id = record.get("discord_id")
+    if owner_id and str(owner_id) == str(caller_id):
+        return 200, "This key is already linked to your Discord account.", record, False
+    if owner_id:
+        return 403, "This key is already linked to another Discord account.", None, False
+    record["discord_id"] = str(caller_id)
+    record["redeemed_at"] = iso(now)
+    return 200, "Key redeemed and linked to your Discord account.", record, True

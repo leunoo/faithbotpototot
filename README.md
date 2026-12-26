@@ -7,8 +7,9 @@ Discord bot + HTTP license service for Faith. Keys are generated, bound to a mac
 - **Owner-only key management** via `/key` slash commands (`generate`, `revoke`, `info`, `list`, `reset`). The owner is `OWNER_ID` or, if unset, the Discord application owner.
 - **Durations:** `1d`, `3d`, `7d`, `30d`, `lifetime`, `custom` (1–3650 days).
 - **HWID binding:** the first successful `/api/v1/auth` binds the client HWID; other machines get `hwid_mismatch` until reset.
-- **Reset HWID panel:** `/panel reset #channel` posts a panel + button. Users click **Reset HWID**, enter their key (or leave empty to look up the key linked to their Discord account). 15 resets per rolling 7 days per key.
-- **Download panel:** `/panel download #channel` posts a panel + button. Users click **Download**, enter key (or empty for their linked account); the key is checked against the live service, then the bot looks up the **latest GitHub Release** of the repo (`/releases/latest`, cached 60s) and hands out that release's asset (`DOWNLOAD_ASSET`, default `FaithLoader.exe`, else first exe/zip/rar asset, else the release page). Push a new release and the panel serves it on the next click — no redeploy, no env change. `DOWNLOAD_URL` is only the fallback when no release exists yet.
+- **Reset HWID panel:** `/panel reset #channel` posts a panel + button. Users click **Reset HWID**, enter their license key (required). 15 resets per rolling 7 days per key.
+- **Download panel:** `/panel download #channel` posts a panel + button. Users click **Download**, enter their license key (required); the key is checked against the live service, then the bot looks up the **latest GitHub Release** of the repo (`/releases/latest`, cached 60s) and hands out that release's asset (`DOWNLOAD_ASSET`, default `FaithLoader.exe`, else first exe/zip/rar asset, else the release page). Push a new release and the panel serves it on the next click — no redeploy, no env change. `DOWNLOAD_URL` is only the fallback when no release exists yet.
+- **Redeem License panel:** `/panel redeem #channel` posts a panel + button. Users click **Redeem License**, submit their key (required); the key is linked to their Discord account (one account per key, once) and they are granted the `REDEEM_ROLE_ID` role (default `1573814121516765317`). The bot needs **Manage Roles** and its own role must sit above the redeem role.
 - **HTTP API + UptimeRobot:** `GET /`, `/health`, `/healthz`, `/ping` return `200 ok` — point an UptimeRobot HTTP(s) monitor at `https://<your-service>.onrender.com/health` (keyword `ok`). `/api/v1/status` returns JSON stats.
 - **Storage:** `data/keys.json` in `leunoo/faithbotpototot` on branch `main` through the GitHub Contents API (`GITHUB_TOKEN` needs Contents read/write on that repo). Keys are stored as SHA-256 hashes, never plaintext. Without `GITHUB_TOKEN` the bot falls back to `local_data/keys.json` for local testing.
 
@@ -70,5 +71,6 @@ Create a Release on `leunoo/faithbotpototot` (e.g. tag `v1.2`), attach the loade
 | `/key reset key:<key>` | owner | Unbind device, does not count toward weekly resets |
 | `/panel reset channel:<#channel>` | owner | Post HWID reset panel |
 | `/panel download channel:<#channel>` | owner | Post download panel |
+| `/panel redeem channel:<#channel>` | owner | Post Redeem License panel (links key + grants role) |
 
 Non-owner users get "Only the bot owner can manage keys."

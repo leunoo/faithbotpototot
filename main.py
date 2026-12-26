@@ -108,6 +108,7 @@ class FaithBot(commands.Bot):
 
         self.add_view(panels.ResetPanelView())
         self.add_view(panels.DownloadPanelView())
+        self.add_view(panels.RedeemPanelView())
         self.http_server = http_api.start_server()
         await _sync_commands(self)
 
@@ -292,6 +293,21 @@ async def panel_reset(interaction: discord.Interaction, channel: discord.TextCha
         await interaction.followup.send("Could not post in that channel.", ephemeral=True)
         return
     await interaction.followup.send(f"HWID Reset panel posted: {message.jump_url}", ephemeral=True)
+
+
+@panel_group.command(name="redeem", description="Post the Redeem License panel in a channel")
+@app_commands.describe(channel="Channel to post the panel in")
+async def panel_redeem(interaction: discord.Interaction, channel: discord.TextChannel) -> None:
+    if not await owner_only(interaction):
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        message = await channel.send(embed=panels.redeem_panel_embed(), view=panels.RedeemPanelView())
+    except Exception:
+        log.exception("panel post failed")
+        await interaction.followup.send("Could not post in that channel.", ephemeral=True)
+        return
+    await interaction.followup.send(f"Redeem panel posted: {message.jump_url}", ephemeral=True)
 
 
 @panel_group.command(name="download", description="Post the Download panel in a channel")
