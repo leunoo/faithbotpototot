@@ -20,6 +20,14 @@ class StoreError(RuntimeError):
     pass
 
 
+def _gh_reason(payload: dict | None) -> str:
+    if isinstance(payload, dict):
+        message = payload.get("message")
+        if isinstance(message, str) and message.strip():
+            return message.strip()[:160]
+    return ""
+
+
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -102,7 +110,10 @@ class GitHubStore:
             self._sha = None
             return {"version": 1, "keys": {}}
         if status != 200 or not isinstance(payload, dict):
-            raise StoreError(f"GitHub load failed ({status})")
+            reason = _gh_reason(payload)
+            raise StoreError(
+                f"GitHub load failed ({status})" + (f": {reason}" if reason else "")
+            )
         self._sha = payload.get("sha")
         encoded = payload.get("content", "")
         try:
@@ -132,7 +143,10 @@ class GitHubStore:
             content = payload.get("content") or {}
             self._sha = content.get("sha") or self._sha
             return
-        raise StoreError(f"GitHub save failed ({status})")
+        reason = _gh_reason(payload)
+        raise StoreError(
+            f"GitHub save failed ({status})" + (f": {reason}" if reason else "")
+        )
 
     def _load_local(self) -> dict:
         if not self.local_fallback.exists():

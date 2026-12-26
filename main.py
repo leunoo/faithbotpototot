@@ -172,9 +172,12 @@ async def key_generate(
 
     try:
         key, record = await runtime.store().update(mutate)
-    except Exception:
+    except Exception as exc:
         log.exception("generate failed")
-        await interaction.followup.send("Could not save the new key. Try again.", ephemeral=True)
+        detail = f"{type(exc).__name__}: {exc}".replace("`", "'")[:240]
+        await interaction.followup.send(
+            f"Could not save the new key. Try again.\n`{detail}`", ephemeral=True
+        )
         return
     embed = _record_embed("License Key Created", record, key)
     await interaction.followup.send(embed=embed, ephemeral=True)
