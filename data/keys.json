@@ -4,7 +4,7 @@
       "auth_count": 0,
       "created_at": "2026-12-26T21:58:47.377272+00:00",
       "days": null,
-      "discord_id": null,
+      "discord_id": "1482917635417964797",
       "expires_at": null,
       "hwid_bound_at": null,
       "hwid_hash": null,
@@ -12,6 +12,7 @@
       "lifetime": true,
       "note": "owner",
       "plan": "lifetime",
+      "redeemed_at": "2026-12-26T22:05:42.557990+00:00",
       "resets": [],
       "status": "active"
     }
