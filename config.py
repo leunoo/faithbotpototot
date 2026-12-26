@@ -33,9 +33,12 @@ GITHUB_REPO = _str("GITHUB_REPO", "leunoo/faithbotpototot")
 GITHUB_BRANCH = _str("GITHUB_BRANCH", "main")
 DATA_PATH = _str("DATA_PATH", "data/keys.json")
 
+# Download link comes from the latest GitHub Release asset on GITHUB_REPO.
+# DOWNLOAD_ASSET picks the asset name; DOWNLOAD_URL is the fallback if no release.
+DOWNLOAD_ASSET = _str("DOWNLOAD_ASSET", "FaithLoader.exe")
 DOWNLOAD_URL = _str(
     "DOWNLOAD_URL",
-    "https://github.com/leunoo/faithbotpototot/releases/latest/download/FaithLoader.exe",
+    "https://github.com/leunoo/faithbotpototot/releases/latest",
 )
 
 PORT = _int("PORT")

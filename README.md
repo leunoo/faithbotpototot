@@ -8,7 +8,7 @@ Discord bot + HTTP license service for Faith. Keys are generated, bound to a mac
 - **Durations:** `1d`, `3d`, `7d`, `30d`, `lifetime`, `custom` (1–3650 days).
 - **HWID binding:** the first successful `/api/v1/auth` binds the client HWID; other machines get `hwid_mismatch` until reset.
 - **Reset HWID panel:** `/panel reset #channel` posts a panel + button. Users click **Reset HWID**, enter their key (or leave empty to look up the key linked to their Discord account). 15 resets per rolling 7 days per key.
-- **Download panel:** `/panel download #channel` posts a panel + button. Users click **Download**, enter key (or empty for their linked account); the key is checked against the live service before the download link is returned.
+- **Download panel:** `/panel download #channel` posts a panel + button. Users click **Download**, enter key (or empty for their linked account); the key is checked against the live service, then the bot looks up the **latest GitHub Release** of the repo (`/releases/latest`, cached 60s) and hands out that release's asset (`DOWNLOAD_ASSET`, default `FaithLoader.exe`, else first exe/zip/rar asset, else the release page). Push a new release and the panel serves it on the next click — no redeploy, no env change. `DOWNLOAD_URL` is only the fallback when no release exists yet.
 - **HTTP API + UptimeRobot:** `GET /`, `/health`, `/healthz`, `/ping` return `200 ok` — point an UptimeRobot HTTP(s) monitor at `https://<your-service>.onrender.com/health` (keyword `ok`). `/api/v1/status` returns JSON stats.
 - **Storage:** `data/keys.json` in `leunoo/faithbotpototot` on branch `main` through the GitHub Contents API (`GITHUB_TOKEN` needs Contents read/write on that repo). Keys are stored as SHA-256 hashes, never plaintext. Without `GITHUB_TOKEN` the bot falls back to `local_data/keys.json` for local testing.
 
@@ -50,10 +50,14 @@ Discord application setup: enable the **Message Content** intent is not required
 ## Deploy (Render + UptimeRobot)
 
 1. Push this folder to `leunoo/faithbotpototot` (branch `main`). `render.yaml` is picked up as a Blueprint.
-2. In Render set `DISCORD_TOKEN`, `GITHUB_TOKEN`, `OWNER_ID` (optional), `GUILD_ID` (optional), `DOWNLOAD_URL`, `HWID_PEPPER`.
+2. In Render set `DISCORD_TOKEN`, `GITHUB_TOKEN`, `OWNER_ID` (optional), `GUILD_ID` (optional), `HWID_PEPPER`; optionally `DOWNLOAD_ASSET` (default `FaithLoader.exe`) and `DOWNLOAD_URL` (fallback only).
 3. Note the service URL, e.g. `https://faith-auth.onrender.com`.
 4. UptimeRobot: add an HTTP(s) monitor for `https://faith-auth.onrender.com/health`, keyword `ok`, interval 5 minutes (free tier). The health endpoint keeps answering even while GitHub is slow.
 5. Client: the loader posts to `https://faith-auth.onrender.com/api/v1/auth` by default. If your service has a different hostname, change `kAuthUrl` in `kerosene/Source/Core/WebAuth/BotAuth.h` or set the `FAITH_AUTH_URL` environment variable on the client machine.
+
+## Shipping a loader update
+
+Create a Release on `leunoo/faithbotpototot` (e.g. tag `v1.2`), attach the loader as `FaithLoader.exe`, publish. The Download panel picks up the new asset within 60 seconds. Asset matching is case-insensitive; if the file has another name, set `DOWNLOAD_ASSET` to it.
 
 ## Commands
 

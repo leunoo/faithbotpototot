@@ -22,8 +22,10 @@ services:
         value: main
       - key: DATA_PATH
         value: data/keys.json
+      - key: DOWNLOAD_ASSET
+        value: FaithLoader.exe
       - key: DOWNLOAD_URL
-        sync: false
+        value: https://github.com/leunoo/faithbotpototot/releases/latest
       - key: HWID_PEPPER
         sync: false
       - key: RESET_LIMIT_PER_WEEK

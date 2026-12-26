@@ -6,6 +6,7 @@ import discord
 
 import auth
 import config
+import releases
 import runtime
 
 log = logging.getLogger("faith.panels")
@@ -130,13 +131,20 @@ class DownloadModal(discord.ui.Modal, title="Download"):
             return
 
         expiry = "Lifetime" if record.get("lifetime") else (record.get("expires_at") or "—")
+        release = await releases.latest_release()
+        url = (release or {}).get("url") or config.DOWNLOAD_URL
+        tag = (release or {}).get("tag") or "latest"
+        file_name = (release or {}).get("file") or ""
         embed = discord.Embed(
             title="Faith Loader",
             colour=BRAND,
-            description=f"[Click here to download]({config.DOWNLOAD_URL})\n\nKey verified against the license service.",
+            description=f"[Click here to download]({url})\n\nKey verified against the license service.",
         )
         embed.add_field(name="Plan", value=str(record.get("plan")), inline=True)
         embed.add_field(name="Expires", value=expiry, inline=True)
+        embed.add_field(name="Release", value=tag, inline=True)
+        if file_name:
+            embed.add_field(name="File", value=file_name, inline=True)
         embed.set_footer(text="Faith · License Service")
         await interaction.followup.send(embed=embed, ephemeral=True)
 
