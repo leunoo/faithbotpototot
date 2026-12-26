@@ -105,6 +105,15 @@ class FaithBot(commands.Bot):
             "github" if store.remote else "local-fallback",
             config.GITHUB_REPO,
         )
+        log.info(
+            "Download source: %s",
+            (
+                f"supabase {config.SUPABASE_URL}/storage/v1/object/public/"
+                f"{config.SUPABASE_BUCKET}/{config.SUPABASE_FILE}"
+                if config.SUPABASE_URL
+                else "github-release fallback (SUPABASE_URL is empty)"
+            ),
+        )
 
         self.add_view(panels.ResetPanelView())
         self.add_view(panels.DownloadPanelView())

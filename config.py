@@ -44,7 +44,16 @@ DOWNLOAD_URL = _str(
 # Supabase Storage serves the loader file instead of GitHub Releases when set.
 # Public bucket link: <SUPABASE_URL>/storage/v1/object/public/<SUPABASE_BUCKET>/<SUPABASE_FILE>
 # Optional SUPABASE_SERVICE_KEY lets the bot hand out signed links for a private bucket.
-SUPABASE_URL = _str("SUPABASE_URL").rstrip("/")
+def _supabase_base(raw: str) -> str:
+    """Accept a bare project origin or a pasted REST/Storage endpoint URL."""
+    value = raw.strip().rstrip("/")
+    for suffix in ("/rest/v1", "/storage/v1/object", "/storage/v1"):
+        if value.lower().endswith(suffix):
+            value = value[: -len(suffix)].rstrip("/")
+    return value
+
+
+SUPABASE_URL = _supabase_base(_str("SUPABASE_URL"))
 SUPABASE_BUCKET = _str("SUPABASE_BUCKET", "faith")
 SUPABASE_FILE = _str("SUPABASE_FILE", "FaithLoader.exe")
 SUPABASE_SERVICE_KEY = _str("SUPABASE_SERVICE_KEY") or _str("SUPABASE_KEY")
