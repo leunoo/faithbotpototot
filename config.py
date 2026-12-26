@@ -41,6 +41,14 @@ DOWNLOAD_URL = _str(
     "https://github.com/leunoo/faithbotpototot/releases/latest",
 )
 
+# Supabase Storage serves the loader file instead of GitHub Releases when set.
+# Public bucket link: <SUPABASE_URL>/storage/v1/object/public/<SUPABASE_BUCKET>/<SUPABASE_FILE>
+# Optional SUPABASE_SERVICE_KEY lets the bot hand out signed links for a private bucket.
+SUPABASE_URL = _str("SUPABASE_URL").rstrip("/")
+SUPABASE_BUCKET = _str("SUPABASE_BUCKET", "faith")
+SUPABASE_FILE = _str("SUPABASE_FILE", "FaithLoader.exe")
+SUPABASE_SERVICE_KEY = _str("SUPABASE_SERVICE_KEY") or _str("SUPABASE_KEY")
+
 PORT = _int("PORT")
 HWID_PEPPER = _str("HWID_PEPPER", "faith-hwid-pepper-v1")
 RESET_LIMIT_PER_WEEK = _int("RESET_LIMIT_PER_WEEK", 15) or 15

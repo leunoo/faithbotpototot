@@ -26,6 +26,14 @@ services:
         value: FaithLoader.exe
       - key: DOWNLOAD_URL
         value: https://github.com/leunoo/faithbotpototot/releases/latest
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: faith
+      - key: SUPABASE_FILE
+        value: FaithLoader.exe
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
       - key: HWID_PEPPER
         sync: false
       - key: RESET_LIMIT_PER_WEEK

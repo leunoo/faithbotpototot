@@ -166,7 +166,7 @@ class DownloadModal(discord.ui.Modal, title="Download"):
             return
 
         expiry = "Lifetime" if record.get("lifetime") else (record.get("expires_at") or "—")
-        release = await releases.latest_release()
+        release = await releases.latest_download()
         url = (release or {}).get("url") or config.DOWNLOAD_URL
         tag = (release or {}).get("tag") or "latest"
         file_name = (release or {}).get("file") or ""
