@@ -5,6 +5,7 @@ from typing import Any
 _owner_id: int = 0
 _store: Any = None
 _bot: Any = None
+_loop: Any = None
 
 
 def bind(bot: Any, store: Any, owner_id: int) -> None:
@@ -12,6 +13,15 @@ def bind(bot: Any, store: Any, owner_id: int) -> None:
     _bot = bot
     _store = store
     _owner_id = owner_id
+
+
+def bind_loop(loop: Any) -> None:
+    global _loop
+    _loop = loop
+
+
+def loop() -> Any:
+    return _loop
 
 
 def bot() -> Any:

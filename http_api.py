@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import auth
 import config
+import eventlog
 import runtime
 from store import StoreError
 
@@ -98,21 +99,109 @@ class ApiHandler(BaseHTTPRequestHandler):
         future = asyncio.run_coroutine_threadsafe(coro, self.server.loop)
         return future.result(timeout=25)
 
+    @staticmethod
+    def _hwid_fp(raw_hwid: object) -> str:
+        hwid = auth.normalize_hwid(raw_hwid)
+        if hwid is None:
+            return "—"
+        return auth.fingerprint_hwid(auth.hash_hwid(hwid))
+
+    def _log_auth(
+        self,
+        status: int,
+        body: dict,
+        key: str,
+        raw_hwid: object,
+        ip: str,
+    ) -> None:
+        fp = self._hwid_fp(raw_hwid)
+        masked = f"`{auth.key_prefix(key)}`" if key else "`—`"
+        if status == 200:
+            expires = "Lifetime" if body.get("lifetime") else (body.get("expires_at") or "—")
+            eventlog.fire(
+                "login",
+                "Login",
+                fields=[
+                    ("Key", masked, True),
+                    ("Plan", str(body.get("plan")), True),
+                    ("Expires", expires, True),
+                    ("Device", fp, True),
+                    ("Resets left", str(body.get("resets_left")), True),
+                    ("IP", ip, True),
+                    ("Result", str(body.get("message") or "Key active."), False),
+                ],
+            )
+            return
+        code = str(body.get("code", "error"))
+        kind = "crack" if code in ("invalid_key", "bad_hwid", "rate_limited") else "login_fail"
+        eventlog.fire(
+            kind,
+            "Failed Login",
+            fields=[
+                ("Key", masked, True),
+                ("Code", code, True),
+                ("Device", fp, True),
+                ("IP", ip, True),
+                ("Reason", str(body.get("message") or ""), False),
+            ],
+        )
+
     def _auth(self, payload: dict, ip: str) -> tuple[int, dict]:
         raw_key = str(payload.get("key", ""))
         key = auth.normalize_key(raw_key)
+        raw_hwid = payload.get("hwid")
         if _rate_limited(f"ip:{ip}") or (key and _rate_limited(f"key:{key}")):
+            eventlog.fire(
+                "crack",
+                "Failed Login",
+                fields=[
+                    ("Key", f"`{auth.key_prefix(key)}`" if key else "`—`", True),
+                    ("Code", "rate_limited", True),
+                    ("Device", self._hwid_fp(raw_hwid), True),
+                    ("IP", ip, True),
+                    ("Reason", "Too many attempts", False),
+                ],
+            )
             return 429, {"ok": False, "valid": False, "code": "rate_limited", "message": "Too many attempts. Try again shortly."}
 
         def mutate(data: dict):
-            status, body, changed = auth.authorize(data, raw_key, payload.get("hwid"))
+            status, body, changed = auth.authorize(data, raw_key, raw_hwid)
             return (status, body), changed
 
-        return self._run(runtime.store().update(mutate))
+        status, body = self._run(runtime.store().update(mutate))
+        self._log_auth(status, body, key, raw_hwid, ip)
+        return status, body
 
-    def _check(self, payload: dict) -> tuple[int, dict]:
+    def _check(self, payload: dict, ip: str) -> tuple[int, dict]:
+        raw_key = str(payload.get("key", ""))
+        key = auth.normalize_key(raw_key)
         data = self._run(runtime.store().refresh())
-        return auth.check_key(data, payload.get("key"))
+        status, body = auth.check_key(data, raw_key)
+        masked = f"`{auth.key_prefix(key)}`" if key else "`—`"
+        if status == 200:
+            eventlog.fire(
+                "check",
+                "Key Check",
+                fields=[
+                    ("Key", masked, True),
+                    ("Plan", str(body.get("plan")), True),
+                    ("Expires", "Lifetime" if body.get("lifetime") else (body.get("expires_at") or "—"), True),
+                    ("IP", ip, True),
+                ],
+            )
+        else:
+            code = str(body.get("code", "error"))
+            eventlog.fire(
+                "crack" if code == "invalid_key" else "login_fail",
+                "Failed Key Check",
+                fields=[
+                    ("Key", masked, True),
+                    ("Code", code, True),
+                    ("IP", ip, True),
+                    ("Reason", str(body.get("message") or ""), False),
+                ],
+            )
+        return status, body
 
     def _status(self) -> tuple[int, dict]:
         data = self._run(runtime.store().refresh())
@@ -168,7 +257,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             if path == AUTH_PATH:
                 status, body = self._auth(payload, self._client_ip())
             else:
-                status, body = self._check(payload)
+                status, body = self._check(payload, self._client_ip())
         except concurrent.futures.TimeoutError:
             self._send(504, {"ok": False, "valid": False, "code": "timeout", "message": "Auth timed out. Retry."})
             return

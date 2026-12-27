@@ -10,6 +10,7 @@ from discord.ext import commands
 
 import auth
 import config
+import eventlog
 import http_api
 import panels
 import runtime
@@ -74,6 +75,7 @@ async def _sync_commands(bot: commands.Bot) -> None:
 class FaithBot(commands.Bot):
     def __init__(self) -> None:
         intents = discord.Intents.default()
+        intents.members = True
         super().__init__(
             command_prefix=commands.when_mentioned,
             intents=intents,
@@ -81,6 +83,7 @@ class FaithBot(commands.Bot):
             allowed_mentions=discord.AllowedMentions(everyone=False, users=True, roles=False),
         )
         self.http_server: http_api.ApiServer | None = None
+        self._online_logged = False
 
     async def setup_hook(self) -> None:
         app_info = await self.application_info()
@@ -99,6 +102,7 @@ class FaithBot(commands.Bot):
             local_fallback=config.BASE_DIR / "local_data" / "keys.json",
         )
         runtime.bind(self, store, owner_id)
+        runtime.bind_loop(asyncio.get_running_loop())
         log.info(
             "Owner gate: %s | storage: %s | repo: %s",
             owner_id,
@@ -135,6 +139,49 @@ class FaithBot(commands.Bot):
             self.user,
             self.user.id if self.user else "?",
             len(self.guilds),
+        )
+        if not self._online_logged:
+            self._online_logged = True
+            eventlog.fire(
+                "system",
+                "Bot Online",
+                fields=[
+                    ("User", f"{self.user} ({self.user.id})" if self.user else "—", True),
+                    ("Guilds", str(len(self.guilds)), True),
+                    ("Log channel", f"<#{config.LOG_CHANNEL_ID}>", True),
+                ],
+            )
+
+    async def on_member_join(self, member: discord.Member) -> None:
+        created = member.created_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        eventlog.fire(
+            "welcome",
+            "Member Joined",
+            description=f"{member.mention} joined **{member.guild.name}**.",
+            fields=[
+                ("User", f"{member} ({member.id})", True),
+                ("Account created", created, True),
+                ("Members now", str(member.guild.member_count), True),
+            ],
+        )
+
+    async def on_member_remove(self, member: discord.Member) -> None:
+        joined = (
+            member.joined_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+            if member.joined_at
+            else "—"
+        )
+        roles = ", ".join(r.name for r in getattr(member, "roles", []) if r.name != "@everyone") or "—"
+        eventlog.fire(
+            "goodbye",
+            "Member Left",
+            description=f"{member.mention} left **{member.guild.name}**.",
+            fields=[
+                ("User", f"{member} ({member.id})", True),
+                ("Joined", joined, True),
+                ("Members now", str(member.guild.member_count), True),
+                ("Roles", roles[:1024], False),
+            ],
         )
 
 
@@ -193,6 +240,20 @@ async def key_generate(
         return
     embed = _record_embed("License Key Created", record, key)
     await interaction.followup.send(embed=embed, ephemeral=True)
+    view = auth.public_view(auth.hash_key(key), record)
+    eventlog.fire(
+        "key",
+        "Key Created",
+        fields=[
+            ("Key", f"```\n{key}\n```", False),
+            ("Key ID", f"`{view['id']}`", True),
+            ("Plan", f"{plan}" + (f" ({days}d)" if plan == "custom" else ""), True),
+            ("Expires", _format_expiry(record), True),
+            ("Account", f"<@{user.id}>" if user else "unlinked", True),
+            ("Note", note or "—", True),
+            ("By", f"{interaction.user} ({interaction.user.id})", True),
+        ],
+    )
 
 
 @key_group.command(name="revoke", description="Revoke a license key")
@@ -223,6 +284,17 @@ async def key_revoke(interaction: discord.Interaction, key: str) -> None:
         await interaction.followup.send("Key not found.", ephemeral=True)
         return
     await interaction.followup.send(embed=_record_embed("License Key Revoked", record), ephemeral=True)
+    view = auth.public_view("cmd", record)
+    eventlog.fire(
+        "key",
+        "Key Revoked",
+        fields=[
+            ("Key ID", f"`{view['id']}`", True),
+            ("Plan", str(view["plan"]), True),
+            ("Account", f"<@{view['discord_id']}>" if view["discord_id"] else "unlinked", True),
+            ("By", f"{interaction.user} ({interaction.user.id})", True),
+        ],
+    )
 
 
 @key_group.command(name="info", description="Show a license key's status")
@@ -289,6 +361,7 @@ async def key_reset(interaction: discord.Interaction, key: str) -> None:
         await interaction.followup.send("Could not reset the key. Try again.", ephemeral=True)
         return
     await interaction.followup.send(embed=panels.reset_result_embed(code, message, record), ephemeral=True)
+    panels.log_reset_result(interaction.user, code, message, record, source="owner command")
 
 
 @panel_group.command(name="reset", description="Post the HWID Reset panel in a channel")
@@ -304,6 +377,16 @@ async def panel_reset(interaction: discord.Interaction, channel: discord.TextCha
         await interaction.followup.send("Could not post in that channel.", ephemeral=True)
         return
     await interaction.followup.send(f"HWID Reset panel posted: {message.jump_url}", ephemeral=True)
+    eventlog.fire(
+        "panel",
+        "Panel Posted",
+        description=message.jump_url,
+        fields=[
+            ("Panel", "HWID Reset", True),
+            ("Channel", channel.mention, True),
+            ("By", f"{interaction.user} ({interaction.user.id})", True),
+        ],
+    )
 
 
 @panel_group.command(name="redeem", description="Post the Redeem License panel in a channel")
@@ -319,6 +402,16 @@ async def panel_redeem(interaction: discord.Interaction, channel: discord.TextCh
         await interaction.followup.send("Could not post in that channel.", ephemeral=True)
         return
     await interaction.followup.send(f"Redeem panel posted: {message.jump_url}", ephemeral=True)
+    eventlog.fire(
+        "panel",
+        "Panel Posted",
+        description=message.jump_url,
+        fields=[
+            ("Panel", "Redeem License", True),
+            ("Channel", channel.mention, True),
+            ("By", f"{interaction.user} ({interaction.user.id})", True),
+        ],
+    )
 
 
 @panel_group.command(name="download", description="Post the Download panel in a channel")
@@ -334,6 +427,16 @@ async def panel_download(interaction: discord.Interaction, channel: discord.Text
         await interaction.followup.send("Could not post in that channel.", ephemeral=True)
         return
     await interaction.followup.send(f"Download panel posted: {message.jump_url}", ephemeral=True)
+    eventlog.fire(
+        "panel",
+        "Panel Posted",
+        description=message.jump_url,
+        fields=[
+            ("Panel", "Download", True),
+            ("Channel", channel.mention, True),
+            ("By", f"{interaction.user} ({interaction.user.id})", True),
+        ],
+    )
 
 
 @panel_group.command(name="ticket", description="Post the support ticket panel in a channel")
@@ -349,6 +452,16 @@ async def panel_ticket(interaction: discord.Interaction, channel: discord.TextCh
         await interaction.followup.send("Could not post in that channel.", ephemeral=True)
         return
     await interaction.followup.send(f"Ticket panel posted: {message.jump_url}", ephemeral=True)
+    eventlog.fire(
+        "panel",
+        "Panel Posted",
+        description=message.jump_url,
+        fields=[
+            ("Panel", "Support Ticket", True),
+            ("Channel", channel.mention, True),
+            ("By", f"{interaction.user} ({interaction.user.id})", True),
+        ],
+    )
 
 
 bot.tree.add_command(key_group)
