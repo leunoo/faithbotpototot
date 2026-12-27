@@ -118,6 +118,8 @@ class FaithBot(commands.Bot):
         self.add_view(panels.ResetPanelView())
         self.add_view(panels.DownloadPanelView())
         self.add_view(panels.RedeemPanelView())
+        self.add_view(panels.TicketPanelView())
+        self.add_view(panels.TicketControlView())
         self.http_server = http_api.start_server()
         await _sync_commands(self)
 
@@ -332,6 +334,21 @@ async def panel_download(interaction: discord.Interaction, channel: discord.Text
         await interaction.followup.send("Could not post in that channel.", ephemeral=True)
         return
     await interaction.followup.send(f"Download panel posted: {message.jump_url}", ephemeral=True)
+
+
+@panel_group.command(name="ticket", description="Post the support ticket panel in a channel")
+@app_commands.describe(channel="Channel to post the panel in")
+async def panel_ticket(interaction: discord.Interaction, channel: discord.TextChannel) -> None:
+    if not await owner_only(interaction):
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        message = await channel.send(embed=panels.ticket_panel_embed(), view=panels.TicketPanelView())
+    except Exception:
+        log.exception("panel post failed")
+        await interaction.followup.send("Could not post in that channel.", ephemeral=True)
+        return
+    await interaction.followup.send(f"Ticket panel posted: {message.jump_url}", ephemeral=True)
 
 
 bot.tree.add_command(key_group)

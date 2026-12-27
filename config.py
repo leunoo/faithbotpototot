@@ -64,6 +64,12 @@ RESET_LIMIT_PER_WEEK = _int("RESET_LIMIT_PER_WEEK", 15) or 15
 RESET_WINDOW_DAYS = 7
 REDEEM_ROLE_ID = _int("REDEEM_ROLE_ID", 1573814121516765317) or 1573814121516765317
 
+# Support tickets (/panel ticket): optional category, staff role and transcript log.
+# When TICKET_CATEGORY_ID is empty the ticket is created under the panel's category.
+TICKET_CATEGORY_ID = _int("TICKET_CATEGORY_ID")
+TICKET_STAFF_ROLE_ID = _int("TICKET_STAFF_ROLE_ID")
+TICKET_LOG_CHANNEL_ID = _int("TICKET_LOG_CHANNEL_ID")
+
 LIFETIME_PLANS = {"lifetime": None}
 PLAN_DAYS = {"1d": 1, "3d": 3, "7d": 7, "30d": 30, "lifetime": None}
 DURATION_CHOICES = ("1d", "3d", "7d", "30d", "lifetime", "custom")

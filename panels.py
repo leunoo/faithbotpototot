@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import logging
+import re
 
 import discord
 
@@ -269,3 +271,254 @@ class RedeemPanelView(discord.ui.View):
     )
     async def redeem_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.send_modal(RedeemModal())
+
+
+# --- support tickets -------------------------------------------------------
+
+TICKET_TOPIC_PREFIX = "faith-ticket:"
+TICKET_HISTORY_LIMIT = 200
+
+
+def ticket_panel_embed() -> discord.Embed:
+    embed = discord.Embed(
+        title="Faith Support",
+        colour=BRAND,
+        description=(
+            "Need help with a key, a reset or the loader?\n"
+            "Click **Open Ticket** below and describe the issue.\n\n"
+            "A private channel is created for you and the staff team."
+        ),
+    )
+    return _brand(embed)
+
+
+def ticket_opener_id(channel: discord.abc.GuildChannel | discord.Thread | None) -> int | None:
+    topic = getattr(channel, "topic", None) or ""
+    if not topic.startswith(TICKET_TOPIC_PREFIX):
+        return None
+    try:
+        return int(topic[len(TICKET_TOPIC_PREFIX):])
+    except ValueError:
+        return None
+
+
+def ticket_embed(member: discord.Member, subject: str, details: str) -> discord.Embed:
+    embed = discord.Embed(
+        title="Ticket",
+        colour=BRAND,
+        description=details[:4000],
+    )
+    embed.add_field(name="Opened by", value=member.mention, inline=True)
+    embed.add_field(name="Subject", value=subject[:1024], inline=True)
+    embed.add_field(name="User ID", value=str(member.id), inline=True)
+    return _brand(embed)
+
+
+def _ticket_channel_name(member: discord.Member) -> str:
+    stem = re.sub(r"[^a-z0-9-]+", "-", member.name.lower()).strip("-") or "user"
+    return f"ticket-{stem}"[:100]
+
+
+class TicketModal(discord.ui.Modal, title="Open Ticket"):
+    subject = discord.ui.TextInput(
+        label="Subject",
+        required=True,
+        max_length=100,
+        placeholder="Brief summary of the issue",
+    )
+    details = discord.ui.TextInput(
+        label="Details",
+        required=True,
+        max_length=1000,
+        style=discord.TextStyle.paragraph,
+        placeholder="What happened? Include error text or your license key prefix.",
+    )
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        guild = interaction.guild
+        if guild is None:
+            await interaction.followup.send("Tickets only work inside a server.", ephemeral=True)
+            return
+        member = guild.get_member(interaction.user.id)
+        if member is None:
+            await interaction.followup.send("Could not resolve your server membership.", ephemeral=True)
+            return
+
+        topic = f"{TICKET_TOPIC_PREFIX}{member.id}"
+        existing = next(
+            (c for c in guild.text_channels if (c.topic or "") == topic),
+            None,
+        )
+        if existing is not None:
+            await interaction.followup.send(
+                f"You already have an open ticket: {existing.mention}", ephemeral=True
+            )
+            return
+
+        category = guild.get_channel(config.TICKET_CATEGORY_ID) if config.TICKET_CATEGORY_ID else None
+        if not isinstance(category, discord.CategoryChannel):
+            panel_channel = interaction.channel
+            parent_id = getattr(panel_channel, "category_id", None)
+            category = guild.get_channel(parent_id) if parent_id else None
+            if not isinstance(category, discord.CategoryChannel):
+                category = None
+
+        staff = guild.get_role(config.TICKET_STAFF_ROLE_ID) if config.TICKET_STAFF_ROLE_ID else None
+        overwrites: dict[discord.abc.Snowflake, discord.PermissionOverwrite] = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            member: discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                attach_files=True,
+                embed_links=True,
+                read_message_history=True,
+            ),
+            guild.me: discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                manage_channels=True,
+                manage_messages=True,
+                read_message_history=True,
+                attach_files=True,
+                embed_links=True,
+            ),
+        }
+        if staff is not None:
+            overwrites[staff] = discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                read_message_history=True,
+                attach_files=True,
+                embed_links=True,
+                manage_messages=True,
+            )
+
+        try:
+            channel = await guild.create_text_channel(
+                name=_ticket_channel_name(member),
+                category=category,
+                topic=topic,
+                overwrites=overwrites,
+                reason=f"Faith ticket opened by {member} ({member.id})",
+            )
+        except discord.Forbidden:
+            log.exception("ticket create forbidden")
+            await interaction.followup.send(
+                "The bot needs **Manage Channels** to open tickets. Tell staff to check its permissions.",
+                ephemeral=True,
+            )
+            return
+        except discord.HTTPException:
+            log.exception("ticket create failed")
+            await interaction.followup.send("Could not open the ticket. Try again shortly.", ephemeral=True)
+            return
+
+        subject = str(self.subject.value or "").strip()
+        details = str(self.details.value or "").strip()
+        ping = member.mention + (f" {staff.mention}" if staff is not None else "")
+        try:
+            await channel.send(
+                content=ping,
+                embed=ticket_embed(member, subject, details),
+                view=TicketControlView(),
+                allowed_mentions=discord.AllowedMentions(users=True, roles=True),
+            )
+        except discord.HTTPException:
+            log.exception("ticket intro message failed")
+        await interaction.followup.send(f"Ticket opened: {channel.mention}", ephemeral=True)
+
+
+class TicketPanelView(discord.ui.View):
+    def __init__(self) -> None:
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label="Open Ticket",
+        emoji="🎫",
+        style=discord.ButtonStyle.primary,
+        custom_id="faith:panel:ticket",
+    )
+    async def open_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(TicketModal())
+
+
+class TicketControlView(discord.ui.View):
+    def __init__(self) -> None:
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label="Close Ticket",
+        emoji="🔒",
+        style=discord.ButtonStyle.danger,
+        custom_id="faith:ticket:close",
+    )
+    async def close_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        channel = interaction.channel
+        guild = interaction.guild
+        if guild is None or not isinstance(channel, discord.TextChannel):
+            await interaction.response.send_message("Tickets can only be closed inside a ticket channel.", ephemeral=True)
+            return
+
+        opener_id = ticket_opener_id(channel)
+        member = interaction.user if isinstance(interaction.user, discord.Member) else None
+        staff = guild.get_role(config.TICKET_STAFF_ROLE_ID) if config.TICKET_STAFF_ROLE_ID else None
+        is_staff = (
+            interaction.user.id == runtime.owner_id()
+            or (staff is not None and member is not None and staff in member.roles)
+            or (member is not None and member.guild_permissions.manage_channels)
+        )
+        if opener_id is not None and interaction.user.id != opener_id and not is_staff:
+            await interaction.response.send_message(
+                "Only the ticket opener or staff can close this ticket.", ephemeral=True
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        log_channel = guild.get_channel(config.TICKET_LOG_CHANNEL_ID) if config.TICKET_LOG_CHANNEL_ID else None
+        if isinstance(log_channel, discord.TextChannel):
+            lines: list[str] = []
+            try:
+                async for msg in channel.history(limit=TICKET_HISTORY_LIMIT, oldest_first=True):
+                    body = (msg.content or "").replace("\r", "")
+                    if msg.embeds:
+                        titles = ", ".join(e.title or "embed" for e in msg.embeds)
+                        body = (body + f" [embed: {titles}]").strip()
+                    if msg.attachments:
+                        body = (body + " " + " ".join(a.filename for a in msg.attachments)).strip()
+                    body = body.replace("\n", " ")[:400]
+                    lines.append(f"[{msg.created_at:%Y-%m-%d %H:%M UTC}] {msg.author}: {body}")
+            except discord.HTTPException:
+                log.exception("ticket history fetch failed")
+            transcript = "\n".join(lines) or "(no messages)"
+            opener_text = f"<@{opener_id}>" if opener_id else "unknown"
+            embed = discord.Embed(
+                title="Ticket Closed",
+                colour=BRAND,
+                description=f"**Channel:** #{channel.name}\n**Opener:** {opener_text}\n**Closed by:** {interaction.user.mention}",
+            )
+            embed.set_footer(text=f"Faith · {len(lines)} message(s)")
+            try:
+                await log_channel.send(
+                    embed=embed,
+                    file=discord.File(io.BytesIO(transcript.encode("utf-8")), filename=f"{channel.name}.txt"),
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except Exception:
+                log.exception("ticket transcript send failed")
+
+        try:
+            await interaction.followup.send("Ticket closed.", ephemeral=True)
+        except Exception:
+            pass
+        try:
+            await channel.delete(reason=f"Faith ticket closed by {interaction.user} ({interaction.user.id})")
+        except discord.HTTPException:
+            log.exception("ticket channel delete failed")
+            try:
+                await interaction.followup.send(
+                    "Could not delete the ticket channel. Check Manage Channels permission.", ephemeral=True
+                )
+            except Exception:
+                pass

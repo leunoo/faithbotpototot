@@ -10,6 +10,7 @@ Discord bot + HTTP license service for Faith. Keys are generated, bound to a mac
 - **Reset HWID panel:** `/panel reset #channel` posts a panel + button. Users click **Reset HWID**, enter their license key (required). 15 resets per rolling 7 days per key.
 - **Download panel:** `/panel download #channel` posts a panel + button. Users click **Download**, enter their license key (required); the key is checked against the live service, then the bot hands out the loader file (cached 60s). With `SUPABASE_URL` set it serves the file from **Supabase Storage** (`<SUPABASE_URL>/storage/v1/object/public/<SUPABASE_BUCKET>/<SUPABASE_FILE>`, bucket `faith`, file `FaithLoader.exe` by default; private buckets get a 1h signed link when `SUPABASE_SERVICE_KEY` is set). If Supabase is unset or the object is missing it falls back to the **latest GitHub Release** (`/releases/latest`, `DOWNLOAD_ASSET`, else first exe/zip/rar asset, else the release page), then `DOWNLOAD_URL`. Upload/overwrite the file in the bucket and the panel serves it on the next click — no redeploy, no env change.
 - **Redeem License panel:** `/panel redeem #channel` posts a panel + button. Users click **Redeem License**, submit their key (required); the key is linked to their Discord account (one account per key, once) and they are granted the `REDEEM_ROLE_ID` role (default `1573814121516765317`). The bot needs **Manage Roles** and its own role must sit above the redeem role.
+- **Support ticket panel:** `/panel ticket #channel` posts a panel + **Open Ticket** button. Clicking it opens a modal (subject + details) and creates a private `ticket-<name>` channel with the opener, bot, owner and `TICKET_STAFF_ROLE_ID` (if set) able to see it; the panel channel's category is used unless `TICKET_CATEGORY_ID` is set. One open ticket per user. Each ticket has a **Close Ticket** button (opener, staff role, owner or anyone with Manage Channels); closing optionally posts an embed + `.txt` transcript to `TICKET_LOG_CHANNEL_ID` and deletes the channel. The bot needs **Manage Channels**. All three `TICKET_*` env vars are optional.
 - **HTTP API + UptimeRobot:** `GET /`, `/health`, `/healthz`, `/ping` return `200 ok` — point an UptimeRobot HTTP(s) monitor at `https://<your-service>.onrender.com/health` (keyword `ok`). `/api/v1/status` returns JSON stats.
 - **Storage:** `data/keys.json` in `leunoo/faithbotpototot` on branch `main` through the GitHub Contents API (`GITHUB_TOKEN` needs Contents read/write on that repo). Keys are stored as SHA-256 hashes, never plaintext. Without `GITHUB_TOKEN` the bot falls back to `local_data/keys.json` for local testing.
 
@@ -52,9 +53,9 @@ Discord application setup: enable the **Message Content** intent is not required
 
 1. Push this folder to `leunoo/faithbotpototot` (branch `main`). `render.yaml` is picked up as a Blueprint.
 2. In Render set `DISCORD_TOKEN`, `GITHUB_TOKEN`, `OWNER_ID` (optional), `GUILD_ID` (optional), `HWID_PEPPER`; optionally `DOWNLOAD_ASSET` (default `FaithLoader.exe`) and `DOWNLOAD_URL` (fallback only).
-3. Note the service URL, e.g. `https://faith-auth.onrender.com`.
-4. UptimeRobot: add an HTTP(s) monitor for `https://faith-auth.onrender.com/health`, keyword `ok`, interval 5 minutes (free tier). The health endpoint keeps answering even while GitHub is slow.
-5. Client: the loader posts to `https://faith-auth.onrender.com/api/v1/auth` by default. If your service has a different hostname, change `kAuthUrl` in `kerosene/Source/Core/WebAuth/BotAuth.h` or set the `FAITH_AUTH_URL` environment variable on the client machine.
+3. Note the service URL, e.g. `https://faithbotpototot.onrender.com`.
+4. UptimeRobot: add an HTTP(s) monitor for `https://faithbotpototot.onrender.com/health`, keyword `ok`, interval 5 minutes (free tier). The health endpoint keeps answering even while GitHub is slow.
+5. Client: the loader posts to `https://faithbotpototot.onrender.com/api/v1/auth` by default. If your service has a different hostname, change `kAuthUrl` in `kerosene/Source/Core/WebAuth/BotAuth.h` or set the `FAITH_AUTH_URL` environment variable on the client machine.
 
 ## Shipping a loader update
 
@@ -72,5 +73,6 @@ Create a Release on `leunoo/faithbotpototot` (e.g. tag `v1.2`), attach the loade
 | `/panel reset channel:<#channel>` | owner | Post HWID reset panel |
 | `/panel download channel:<#channel>` | owner | Post download panel |
 | `/panel redeem channel:<#channel>` | owner | Post Redeem License panel (links key + grants role) |
+| `/panel ticket channel:<#channel>` | owner | Post the support ticket panel (Open Ticket button) |
 
 Non-owner users get "Only the bot owner can manage keys."
