@@ -189,8 +189,16 @@ class ResetModal(discord.ui.Modal, title="Reset HWID"):
 
         try:
             code, message, record = await runtime.store().update(mutate)
-        except Exception:
+        except Exception as exc:
             log.exception("reset failed")
+            eventlog.fire(
+                "error",
+                "Reset Service Error",
+                fields=[
+                    ("User", _user_tag(interaction.user), True),
+                    ("Error", f"{type(exc).__name__}: {exc}", False),
+                ],
+            )
             await interaction.followup.send(
                 "License service is unavailable right now. Try again shortly.",
                 ephemeral=True,
@@ -214,8 +222,16 @@ class DownloadModal(discord.ui.Modal, title="Download"):
         raw = str(self.ident.value or "").strip()
         try:
             data = await runtime.store().refresh()
-        except Exception:
+        except Exception as exc:
             log.exception("download check failed")
+            eventlog.fire(
+                "error",
+                "Download Service Error",
+                fields=[
+                    ("User", _user_tag(interaction.user), True),
+                    ("Error", f"{type(exc).__name__}: {exc}", False),
+                ],
+            )
             await interaction.followup.send(
                 "License service is unavailable right now. Try again shortly.",
                 ephemeral=True,
@@ -313,8 +329,16 @@ class RedeemModal(discord.ui.Modal, title="Redeem License"):
 
         try:
             code, message, record = await runtime.store().update(mutate)
-        except Exception:
+        except Exception as exc:
             log.exception("redeem failed")
+            eventlog.fire(
+                "error",
+                "Redeem Service Error",
+                fields=[
+                    ("User", _user_tag(interaction.user), True),
+                    ("Error", f"{type(exc).__name__}: {exc}", False),
+                ],
+            )
             await interaction.followup.send(
                 "License service is unavailable right now. Try again shortly.",
                 ephemeral=True,
@@ -464,6 +488,15 @@ class TicketModal(discord.ui.Modal, title="Open Ticket"):
             await interaction.followup.send(
                 f"You already have an open ticket: {existing.mention}", ephemeral=True
             )
+            eventlog.fire(
+                "ticket_open_fail",
+                "Ticket Not Opened",
+                fields=[
+                    ("User", _user_tag(member), True),
+                    ("Reason", "Already has an open ticket", True),
+                    ("Existing", existing.mention, True),
+                ],
+            )
             return
 
         category = guild.get_channel(config.TICKET_CATEGORY_ID) if config.TICKET_CATEGORY_ID else None
@@ -512,15 +545,31 @@ class TicketModal(discord.ui.Modal, title="Open Ticket"):
                 overwrites=overwrites,
                 reason=f"Faith ticket opened by {member} ({member.id})",
             )
-        except discord.Forbidden:
+        except discord.Forbidden as exc:
             log.exception("ticket create forbidden")
+            eventlog.fire(
+                "ticket_open_fail",
+                "Ticket Create Forbidden",
+                fields=[
+                    ("User", _user_tag(member), True),
+                    ("Error", f"{type(exc).__name__}: {exc}", False),
+                ],
+            )
             await interaction.followup.send(
                 "The bot needs **Manage Channels** to open tickets. Tell staff to check its permissions.",
                 ephemeral=True,
             )
             return
-        except discord.HTTPException:
+        except discord.HTTPException as exc:
             log.exception("ticket create failed")
+            eventlog.fire(
+                "ticket_open_fail",
+                "Ticket Create Failed",
+                fields=[
+                    ("User", _user_tag(member), True),
+                    ("Error", f"{type(exc).__name__}: {exc}", False),
+                ],
+            )
             await interaction.followup.send("Could not open the ticket. Try again shortly.", ephemeral=True)
             return
 
@@ -534,8 +583,17 @@ class TicketModal(discord.ui.Modal, title="Open Ticket"):
                 view=TicketControlView(),
                 allowed_mentions=discord.AllowedMentions(users=True, roles=True),
             )
-        except discord.HTTPException:
+        except discord.HTTPException as exc:
             log.exception("ticket intro message failed")
+            eventlog.fire(
+                "ticket_open_fail",
+                "Ticket Intro Message Failed",
+                fields=[
+                    ("User", _user_tag(member), True),
+                    ("Channel", f"#{channel.name} ({channel.id})", True),
+                    ("Error", f"{type(exc).__name__}: {exc}", False),
+                ],
+            )
         await interaction.followup.send(f"Ticket opened: {channel.mention}", ephemeral=True)
         eventlog.fire(
             "ticket_open",
@@ -593,6 +651,15 @@ class TicketControlView(discord.ui.View):
             await interaction.response.send_message(
                 "Only the ticket opener or staff can close this ticket.", ephemeral=True
             )
+            eventlog.fire(
+                "ticket_denied",
+                "Ticket Close Denied",
+                fields=[
+                    ("User", _user_tag(interaction.user), True),
+                    ("Channel", f"#{channel.name} ({channel.id})", True),
+                    ("Opener", f"<@{opener_id}>" if opener_id else "unknown", True),
+                ],
+            )
             return
 
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -648,8 +715,17 @@ class TicketControlView(discord.ui.View):
             pass
         try:
             await channel.delete(reason=f"Faith ticket closed by {interaction.user} ({interaction.user.id})")
-        except discord.HTTPException:
+        except discord.HTTPException as exc:
             log.exception("ticket channel delete failed")
+            eventlog.fire(
+                "error",
+                "Ticket Delete Failed",
+                fields=[
+                    ("Channel", f"#{channel.name} ({channel.id})", True),
+                    ("Closed by", _user_tag(interaction.user), True),
+                    ("Error", f"{type(exc).__name__}: {exc}", False),
+                ],
+            )
             try:
                 await interaction.followup.send(
                     "Could not delete the ticket channel. Check Manage Channels permission.", ephemeral=True

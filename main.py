@@ -11,6 +11,7 @@ from discord.ext import commands
 import auth
 import config
 import eventlog
+import giveaways
 import http_api
 import panels
 import runtime
@@ -83,6 +84,7 @@ class FaithBot(commands.Bot):
             allowed_mentions=discord.AllowedMentions(everyone=False, users=True, roles=False),
         )
         self.http_server: http_api.ApiServer | None = None
+        self.giveaway_task: asyncio.Task | None = None
         self._online_logged = False
 
     async def setup_hook(self) -> None:
@@ -124,10 +126,36 @@ class FaithBot(commands.Bot):
         self.add_view(panels.RedeemPanelView())
         self.add_view(panels.TicketPanelView())
         self.add_view(panels.TicketControlView())
+        self.add_view(giveaways.GiveawayEnterView())
+        self.tree.on_error = self.on_tree_error
         self.http_server = http_api.start_server()
+        self.giveaway_task = asyncio.create_task(giveaways.run_scheduler(self))
         await _sync_commands(self)
 
+    async def on_tree_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
+        log.exception("application command error", exc_info=error)
+        command = getattr(interaction.command, "qualified_name", "unknown")
+        eventlog.fire(
+            "error",
+            "Command Error",
+            fields=[
+                ("Command", f"/{command}", True),
+                ("User", f"{interaction.user} ({interaction.user.id})", True),
+                ("Error", f"{type(error).__name__}: {error}", False),
+            ],
+        )
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send("Something went wrong. Try again shortly.", ephemeral=True)
+            else:
+                await interaction.response.send_message("Something went wrong. Try again shortly.", ephemeral=True)
+        except Exception:
+            pass
+
     async def close(self) -> None:
+        task = getattr(self, "giveaway_task", None)
+        if task is not None:
+            task.cancel()
         if self.http_server is not None:
             await asyncio.to_thread(http_api.stop_server, self.http_server)
             self.http_server = None
@@ -234,6 +262,15 @@ async def key_generate(
     except Exception as exc:
         log.exception("generate failed")
         detail = f"{type(exc).__name__}: {exc}".replace("`", "'")[:240]
+        eventlog.fire(
+            "error",
+            "Key Generate Error",
+            fields=[
+                ("By", f"{interaction.user} ({interaction.user.id})", True),
+                ("Plan", plan, True),
+                ("Error", detail, False),
+            ],
+        )
         await interaction.followup.send(
             f"Could not save the new key. Try again.\n`{detail}`", ephemeral=True
         )
@@ -276,12 +313,29 @@ async def key_revoke(interaction: discord.Interaction, key: str) -> None:
 
     try:
         record = await runtime.store().update(mutate)
-    except Exception:
+    except Exception as exc:
         log.exception("revoke failed")
+        eventlog.fire(
+            "error",
+            "Key Revoke Error",
+            fields=[
+                ("By", f"{interaction.user} ({interaction.user.id})", True),
+                ("Key", f"`{auth.key_prefix(normalized)}`", True),
+                ("Error", f"{type(exc).__name__}: {exc}", False),
+            ],
+        )
         await interaction.followup.send("Could not revoke the key. Try again.", ephemeral=True)
         return
     if record is None:
         await interaction.followup.send("Key not found.", ephemeral=True)
+        eventlog.fire(
+            "command",
+            "Key Revoke: Not Found",
+            fields=[
+                ("By", f"{interaction.user} ({interaction.user.id})", True),
+                ("Key", f"`{auth.key_prefix(normalized)}`", True),
+            ],
+        )
         return
     await interaction.followup.send(embed=_record_embed("License Key Revoked", record), ephemeral=True)
     view = auth.public_view("cmd", record)
@@ -304,11 +358,33 @@ async def key_info(interaction: discord.Interaction, key: str) -> None:
         return
     await interaction.response.defer(ephemeral=True, thinking=True)
     data = await runtime.store().refresh()
-    _, record = auth.find_by_key(data, auth.normalize_key(key))
+    digest, record = auth.find_by_key(data, auth.normalize_key(key))
     if record is None:
         await interaction.followup.send("Key not found.", ephemeral=True)
+        eventlog.fire(
+            "command",
+            "Key Info: Not Found",
+            fields=[
+                ("By", f"{interaction.user} ({interaction.user.id})", True),
+                ("Key", f"`{auth.key_prefix(auth.normalize_key(key))}`", True),
+            ],
+        )
         return
     await interaction.followup.send(embed=_record_embed("License Key Info", record), ephemeral=True)
+    view = auth.public_view(digest or "", record)
+    eventlog.fire(
+        "command",
+        "Key Info",
+        fields=[
+            ("By", f"{interaction.user} ({interaction.user.id})", True),
+            ("Key ID", f"`{view['id']}`", True),
+            ("Plan", str(view["plan"]), True),
+            ("Status", str(view["status"]), True),
+            ("Expires", _format_expiry(record), True),
+            ("Account", f"<@{view['discord_id']}>" if view["discord_id"] else "unlinked", True),
+            ("Auth count", str(view["auth_count"]), True),
+        ],
+    )
 
 
 @key_group.command(name="list", description="List license keys (optionally for one account)")
@@ -331,7 +407,25 @@ async def key_list(interaction: discord.Interaction, user: discord.User | None =
         )
     if not lines:
         await interaction.followup.send("No keys found.", ephemeral=True)
+        eventlog.fire(
+            "command",
+            "Key List",
+            fields=[
+                ("By", f"{interaction.user} ({interaction.user.id})", True),
+                ("Filter user", f"<@{user.id}>" if user else "none", True),
+                ("Keys", "0", True),
+            ],
+        )
         return
+    eventlog.fire(
+        "command",
+        "Key List",
+        fields=[
+            ("By", f"{interaction.user} ({interaction.user.id})", True),
+            ("Filter user", f"<@{user.id}>" if user else "none", True),
+            ("Keys", str(len(lines)), True),
+        ],
+    )
     shown = lines[:25]
     embed = discord.Embed(
         title="License Keys",
@@ -356,8 +450,17 @@ async def key_reset(interaction: discord.Interaction, key: str) -> None:
 
     try:
         code, message, record = await runtime.store().update(mutate)
-    except Exception:
+    except Exception as exc:
         log.exception("reset failed")
+        eventlog.fire(
+            "error",
+            "Key Reset Error",
+            fields=[
+                ("By", f"{interaction.user} ({interaction.user.id})", True),
+                ("Key", f"`{auth.key_prefix(normalized)}`", True),
+                ("Error", f"{type(exc).__name__}: {exc}", False),
+            ],
+        )
         await interaction.followup.send("Could not reset the key. Try again.", ephemeral=True)
         return
     await interaction.followup.send(embed=panels.reset_result_embed(code, message, record), ephemeral=True)
@@ -372,8 +475,17 @@ async def panel_reset(interaction: discord.Interaction, channel: discord.TextCha
     await interaction.response.defer(ephemeral=True, thinking=True)
     try:
         message = await channel.send(embed=panels.reset_panel_embed(), view=panels.ResetPanelView())
-    except Exception:
+    except Exception as exc:
         log.exception("panel post failed")
+        eventlog.fire(
+            "error",
+            "Panel Post Failed",
+            fields=[
+                ("Channel", channel.mention, True),
+                ("By", f"{interaction.user} ({interaction.user.id})", True),
+                ("Error", f"{type(exc).__name__}: {exc}", False),
+            ],
+        )
         await interaction.followup.send("Could not post in that channel.", ephemeral=True)
         return
     await interaction.followup.send(f"HWID Reset panel posted: {message.jump_url}", ephemeral=True)
@@ -397,8 +509,17 @@ async def panel_redeem(interaction: discord.Interaction, channel: discord.TextCh
     await interaction.response.defer(ephemeral=True, thinking=True)
     try:
         message = await channel.send(embed=panels.redeem_panel_embed(), view=panels.RedeemPanelView())
-    except Exception:
+    except Exception as exc:
         log.exception("panel post failed")
+        eventlog.fire(
+            "error",
+            "Panel Post Failed",
+            fields=[
+                ("Channel", channel.mention, True),
+                ("By", f"{interaction.user} ({interaction.user.id})", True),
+                ("Error", f"{type(exc).__name__}: {exc}", False),
+            ],
+        )
         await interaction.followup.send("Could not post in that channel.", ephemeral=True)
         return
     await interaction.followup.send(f"Redeem panel posted: {message.jump_url}", ephemeral=True)
@@ -422,8 +543,17 @@ async def panel_download(interaction: discord.Interaction, channel: discord.Text
     await interaction.response.defer(ephemeral=True, thinking=True)
     try:
         message = await channel.send(embed=panels.download_panel_embed(), view=panels.DownloadPanelView())
-    except Exception:
+    except Exception as exc:
         log.exception("panel post failed")
+        eventlog.fire(
+            "error",
+            "Panel Post Failed",
+            fields=[
+                ("Channel", channel.mention, True),
+                ("By", f"{interaction.user} ({interaction.user.id})", True),
+                ("Error", f"{type(exc).__name__}: {exc}", False),
+            ],
+        )
         await interaction.followup.send("Could not post in that channel.", ephemeral=True)
         return
     await interaction.followup.send(f"Download panel posted: {message.jump_url}", ephemeral=True)
@@ -447,8 +577,17 @@ async def panel_ticket(interaction: discord.Interaction, channel: discord.TextCh
     await interaction.response.defer(ephemeral=True, thinking=True)
     try:
         message = await channel.send(embed=panels.ticket_panel_embed(), view=panels.TicketPanelView())
-    except Exception:
+    except Exception as exc:
         log.exception("panel post failed")
+        eventlog.fire(
+            "error",
+            "Panel Post Failed",
+            fields=[
+                ("Channel", channel.mention, True),
+                ("By", f"{interaction.user} ({interaction.user.id})", True),
+                ("Error", f"{type(exc).__name__}: {exc}", False),
+            ],
+        )
         await interaction.followup.send("Could not post in that channel.", ephemeral=True)
         return
     await interaction.followup.send(f"Ticket panel posted: {message.jump_url}", ephemeral=True)
@@ -464,8 +603,179 @@ async def panel_ticket(interaction: discord.Interaction, channel: discord.TextCh
     )
 
 
+giveaway_group = app_commands.Group(name="giveaway", description="Manage giveaways (owner only)")
+
+
+def _giveaway_actor(interaction: discord.Interaction) -> str:
+    return f"{interaction.user} ({interaction.user.id})"
+
+
+@giveaway_group.command(name="start", description="Start a giveaway in a channel")
+@app_commands.describe(
+    channel="Channel to post the giveaway in",
+    prize="What is being given away",
+    duration="How long it runs: 30m, 2h, 1d, 7d",
+    winners="Number of winners (1-20)",
+)
+async def giveaway_start(
+    interaction: discord.Interaction,
+    channel: discord.TextChannel,
+    prize: str,
+    duration: str,
+    winners: int = 1,
+) -> None:
+    if not await owner_only(interaction):
+        return
+    delta = giveaways.parse_duration(duration)
+    if delta is None:
+        await interaction.response.send_message(
+            "Use a duration like `10m`, `2h`, `1d` or `7d`.", ephemeral=True
+        )
+        return
+    if not (1 <= winners <= giveaways.MAX_WINNERS):
+        await interaction.response.send_message(
+            f"winners must be between 1 and {giveaways.MAX_WINNERS}.", ephemeral=True
+        )
+        return
+    if not prize.strip() or len(prize) > 200:
+        await interaction.response.send_message("prize must be 1-200 characters.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        record = await giveaways.create_giveaway(channel, prize, delta, winners, interaction.user)
+    except Exception as exc:
+        log.exception("giveaway start failed")
+        eventlog.fire(
+            "error",
+            "Giveaway Start Error",
+            fields=[
+                ("By", _giveaway_actor(interaction), True),
+                ("Channel", channel.mention, True),
+                ("Error", f"{type(exc).__name__}: {exc}", False),
+            ],
+        )
+        await interaction.followup.send(
+            "Could not start the giveaway. Check the bot's Send Messages permission there.", ephemeral=True
+        )
+        return
+    await interaction.followup.send(
+        f"Giveaway started in {channel.mention}: **{record['prize']}** ({record['winners']} winner(s)).",
+        ephemeral=True,
+    )
+
+
+@giveaway_group.command(name="end", description="End a giveaway now and draw winners")
+@app_commands.describe(message_id="Message ID of the giveaway")
+async def giveaway_end(interaction: discord.Interaction, message_id: str) -> None:
+    if not await owner_only(interaction):
+        return
+    gid = message_id.strip()
+    if not gid.isdigit():
+        await interaction.response.send_message("message_id must be numeric.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    result = await giveaways.finish_giveaway(gid, actor=interaction.user)
+    status = result.get("status")
+    if status == "ok":
+        record = result["record"]
+        winners = record.get("winner_ids") or []
+        text = ", ".join(f"<@{w}>" for w in winners) if winners else "no entries"
+        await interaction.followup.send(f"Giveaway ended. Winners: {text}", ephemeral=True)
+    elif status == "already":
+        await interaction.followup.send("That giveaway already ended. Use /giveaway reroll.", ephemeral=True)
+    elif status == "cancelled":
+        await interaction.followup.send("That giveaway was cancelled.", ephemeral=True)
+    elif status == "missing":
+        await interaction.followup.send("Giveaway not found for that message ID.", ephemeral=True)
+    else:
+        await interaction.followup.send("Could not end the giveaway. Try again shortly.", ephemeral=True)
+
+
+@giveaway_group.command(name="reroll", description="Draw new winners for an ended giveaway")
+@app_commands.describe(message_id="Message ID of the giveaway")
+async def giveaway_reroll(interaction: discord.Interaction, message_id: str) -> None:
+    if not await owner_only(interaction):
+        return
+    gid = message_id.strip()
+    if not gid.isdigit():
+        await interaction.response.send_message("message_id must be numeric.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    result = await giveaways.finish_giveaway(gid, reroll=True, actor=interaction.user)
+    status = result.get("status")
+    if status == "ok":
+        record = result["record"]
+        winners = record.get("winner_ids") or []
+        text = ", ".join(f"<@{w}>" for w in winners) if winners else "no entries"
+        await interaction.followup.send(f"Rerolled. New winners: {text}", ephemeral=True)
+    elif status == "open":
+        await interaction.followup.send("That giveaway is still open. End it first.", ephemeral=True)
+    elif status == "missing":
+        await interaction.followup.send("Giveaway not found for that message ID.", ephemeral=True)
+    else:
+        await interaction.followup.send("Could not reroll the giveaway. Try again shortly.", ephemeral=True)
+
+
+@giveaway_group.command(name="cancel", description="Cancel a giveaway without drawing winners")
+@app_commands.describe(message_id="Message ID of the giveaway")
+async def giveaway_cancel(interaction: discord.Interaction, message_id: str) -> None:
+    if not await owner_only(interaction):
+        return
+    gid = message_id.strip()
+    if not gid.isdigit():
+        await interaction.response.send_message("message_id must be numeric.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    result = await giveaways.cancel_giveaway(gid, interaction.user)
+    status = result.get("status")
+    if status == "ok":
+        await interaction.followup.send("Giveaway cancelled.", ephemeral=True)
+    elif status == "already":
+        await interaction.followup.send("That giveaway already ended or was cancelled.", ephemeral=True)
+    elif status == "missing":
+        await interaction.followup.send("Giveaway not found for that message ID.", ephemeral=True)
+    else:
+        await interaction.followup.send("Could not cancel the giveaway. Try again shortly.", ephemeral=True)
+
+
+@giveaway_group.command(name="list", description="List active giveaways")
+async def giveaway_list(interaction: discord.Interaction) -> None:
+    if not await owner_only(interaction):
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    data = await runtime.store().refresh()
+    lines: list[str] = []
+    for gid, record in (data.get("giveaways") or {}).items():
+        if not isinstance(record, dict) or record.get("ended") or record.get("cancelled"):
+            continue
+        ends = giveaways._parse_iso(record.get("ends_at"))
+        stamp = f"<t:{int(ends.timestamp())}:R>" if ends is not None else "—"
+        lines.append(
+            f"`{gid}` · **{record.get('prize', '?')}** · {len(record.get('entrants') or [])} entries · ends {stamp} · <#{record.get('channel_id')}>"
+        )
+    eventlog.fire(
+        "command",
+        "Giveaway List",
+        fields=[
+            ("By", _giveaway_actor(interaction), True),
+            ("Active", str(len(lines)), True),
+        ],
+    )
+    if not lines:
+        await interaction.followup.send("No active giveaways.", ephemeral=True)
+        return
+    embed = discord.Embed(
+        title="Active Giveaways",
+        colour=giveaways.GIVEAWAY_COLOUR,
+        description="\n".join(lines[:25]),
+    )
+    embed.set_footer(text=f"Faith · {len(lines)} active")
+    await interaction.followup.send(embed=embed, ephemeral=True)
+
+
 bot.tree.add_command(key_group)
 bot.tree.add_command(panel_group)
+bot.tree.add_command(giveaway_group)
 
 
 def main() -> None:

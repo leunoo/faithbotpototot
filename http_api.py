@@ -229,8 +229,16 @@ class ApiHandler(BaseHTTPRequestHandler):
         if path == STATUS_PATH:
             try:
                 status, body = self._status()
-            except Exception:
+            except Exception as exc:
                 log.exception("status failed")
+                eventlog.fire(
+                    "error",
+                    "Status Endpoint Error",
+                    fields=[
+                        ("Error", f"{type(exc).__name__}: {exc}", False),
+                        ("IP", self._client_ip(), True),
+                    ],
+                )
                 status, body = 503, {"ok": False, "code": "storage_unavailable"}
             self._send(status, body)
             return
@@ -245,28 +253,62 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self._path()
+        ip = self._client_ip()
         if path not in (AUTH_PATH, CHECK_PATH):
+            eventlog.fire(
+                "api",
+                "Unknown API Endpoint",
+                fields=[("Path", path[:200], True), ("IP", ip, True)],
+            )
             self._send(404, {"ok": False, "code": "not_found"})
             return
         try:
             payload = self._read_json()
         except ValueError as exc:
+            eventlog.fire(
+                "api",
+                "Bad API Request",
+                fields=[
+                    ("Path", path, True),
+                    ("IP", ip, True),
+                    ("Error", str(exc), False),
+                ],
+            )
             self._send(400, {"ok": False, "valid": False, "code": "bad_request", "message": str(exc)})
             return
         try:
             if path == AUTH_PATH:
-                status, body = self._auth(payload, self._client_ip())
+                status, body = self._auth(payload, ip)
             else:
-                status, body = self._check(payload, self._client_ip())
+                status, body = self._check(payload, ip)
         except concurrent.futures.TimeoutError:
+            eventlog.fire(
+                "error",
+                "API Timeout",
+                fields=[("Path", path, True), ("IP", ip, True)],
+            )
             self._send(504, {"ok": False, "valid": False, "code": "timeout", "message": "Auth timed out. Retry."})
             return
-        except StoreError:
+        except StoreError as exc:
             log.exception("storage failure")
+            eventlog.fire(
+                "error",
+                "Storage Unavailable",
+                fields=[("Path", path, True), ("IP", ip, True), ("Error", str(exc), False)],
+            )
             self._send(503, {"ok": False, "valid": False, "code": "storage_unavailable", "message": "Auth service unavailable. Retry."})
             return
-        except Exception:
+        except Exception as exc:
             log.exception("api failure")
+            eventlog.fire(
+                "error",
+                "API Error",
+                fields=[
+                    ("Path", path, True),
+                    ("IP", ip, True),
+                    ("Error", f"{type(exc).__name__}: {exc}"[:1000], False),
+                ],
+            )
             self._send(500, {"ok": False, "valid": False, "code": "server_error", "message": "Auth service error. Retry."})
             return
         self._send(status, body)
