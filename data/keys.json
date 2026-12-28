@@ -23,14 +23,14 @@
   },
   "keys": {
     "ab331ee43e4bdd2b654ad9dda06f9e3c9c95820bb72e49b7e4a1a1602bf41b59": {
-      "auth_count": 21,
+      "auth_count": 22,
       "created_at": "2026-12-26T21:58:47.377272+00:00",
       "days": null,
       "discord_id": "1482917635417964797",
       "expires_at": null,
       "hwid_bound_at": "2026-12-26T23:28:55.717191+00:00",
       "hwid_hash": "7985cda05bfc0e293d7c034bf1d8d3cfef4ee5908d3316ad79ba1d9980370d44",
-      "last_auth": "2026-12-28T00:50:14.639486+00:00",
+      "last_auth": "2026-12-28T00:55:57.233573+00:00",
       "lifetime": true,
       "note": "owner",
       "plan": "lifetime",
